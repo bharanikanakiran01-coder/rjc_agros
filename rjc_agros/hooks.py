@@ -38,3 +38,8 @@ doc_events = {
 		"on_trash": "rjc_agros.flow.ticket_on_trash",
 	},
 }
+
+# A weighbridge ticket and a gate entry only mirror which quality check, receipt or bill belongs to them.
+# Those mirror links must never make the framework offer to delete the ticket or the gate entry together
+# with a quality check (or a bill) that is being deleted. flow.py clears the mirror fields itself.
+ignore_links_on_delete = ["Weighbridge Ticket", "Gate Entry"]

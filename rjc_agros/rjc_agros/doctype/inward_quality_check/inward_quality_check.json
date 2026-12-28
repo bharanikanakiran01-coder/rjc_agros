@@ -5,17 +5,18 @@
  "engine": "InnoDB",
  "field_order": [
   "naming_series",
+  "weighbridge_ticket",
   "gate_entry",
   "vehicle_no",
   "supplier",
   "party_name",
-  "weighbridge_ticket",
   "cb1",
   "item_code",
   "item_name",
   "template",
   "sample_time",
   "tested_by",
+  "tested_by_name",
   "company",
   "sb_r",
   "readings",
@@ -36,12 +37,21 @@
    "hidden": 1
   },
   {
+   "fieldname": "weighbridge_ticket",
+   "fieldtype": "Link",
+   "label": "Weighbridge Ticket",
+   "options": "Weighbridge Ticket",
+   "no_copy": 1,
+   "in_standard_filter": 1,
+   "description": "Choose the vehicle's weighbridge ticket. Vehicle, party and item are taken from it.",
+   "mandatory_depends_on": "eval:!doc.gate_entry"
+  },
+  {
    "fieldname": "gate_entry",
    "fieldtype": "Link",
    "label": "Gate Entry",
    "options": "Gate Entry",
-   "reqd": 1,
-   "in_standard_filter": 1
+   "hidden": 1
   },
   {
    "fieldname": "vehicle_no",
@@ -68,14 +78,6 @@
    "fetch_from": "gate_entry.party_name",
    "read_only": 1,
    "in_list_view": 1
-  },
-  {
-   "fieldname": "weighbridge_ticket",
-   "fieldtype": "Link",
-   "label": "Weighbridge Ticket",
-   "options": "Weighbridge Ticket",
-   "read_only": 1,
-   "no_copy": 1
   },
   {
    "fieldname": "cb1",
@@ -115,8 +117,17 @@
   },
   {
    "fieldname": "tested_by",
+   "fieldtype": "Link",
+   "label": "Tested By",
+   "options": "Employee",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "tested_by_name",
    "fieldtype": "Data",
-   "label": "Tested By"
+   "label": "Tested By Name",
+   "fetch_from": "tested_by.employee_name",
+   "read_only": 1
   },
   {
    "fieldname": "company",
@@ -174,7 +185,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-28 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "RJC Agros",
  "name": "Inward Quality Check",

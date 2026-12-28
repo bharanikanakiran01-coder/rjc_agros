@@ -110,6 +110,11 @@
 		refresh(frm) {
 			if (frm.is_new()) return;
 			const ge = frm.doc.rjc_gate_entry;
+			if (!ge && frm.doc.rjc_quality_check) {
+				frm.add_custom_button(__("Inward Quality Check"), () => frappe.set_route("Form", "Inward Quality Check", frm.doc.rjc_quality_check), __("Open"));
+			} else if (!ge && frm.doc.status !== "Cancelled" && frm.doc.direction !== "Outward" && frappe.model.can_create("Inward Quality Check")) {
+				frm.add_custom_button(__("Quality Check"), () => frappe.new_doc("Inward Quality Check", { weighbridge_ticket: frm.doc.name }));
+			}
 			if (ge) {
 				show_trail(frm, ge);
 				const open = (label, dt, n) => n && frm.add_custom_button(__(label), () => frappe.set_route("Form", dt, n), __("Open"));
@@ -137,8 +142,8 @@
 		frm.refresh_field("readings");
 	};
 	const load_tests = (frm, template) => {
-		if (!frm.doc.item_code && !template && !frm.doc.gate_entry) return;
-		frappe.call({ method: "rjc_agros.flow.load_template", args: { item_code: frm.doc.item_code || null, template: template || null, gate_entry: frm.doc.gate_entry || null } }).then((r) => {
+		if (!frm.doc.item_code && !template && !frm.doc.gate_entry && !frm.doc.weighbridge_ticket) return;
+		frappe.call({ method: "rjc_agros.flow.load_template", args: { item_code: frm.doc.item_code || null, template: template || null, gate_entry: frm.doc.gate_entry || null, ticket: frm.doc.weighbridge_ticket || null } }).then((r) => {
 			const d = r.message || {};
 			if (!d.template) {
 				if (!(frm.doc.readings || []).length)
@@ -152,11 +157,32 @@
 			set_status(frm);
 		});
 	};
+	// a quality check can start from the weighbridge ticket alone: the ticket gives the gate entry when it has one,
+	// otherwise the vehicle, party and item
+	const fill_from_ticket = (frm) => {
+		if (!frm.doc.weighbridge_ticket || frm.doc.gate_entry) return;
+		frappe.call({ method: "rjc_agros.flow.quality_ticket_details", args: { ticket: frm.doc.weighbridge_ticket } }).then((r) => {
+			const t = r.message || {};
+			if (t.gate_entry) return frm.set_value("gate_entry", t.gate_entry);
+			frm.set_value({ vehicle_no: t.vehicle_no, party_name: t.party_name, supplier: t.supplier });
+			if (t.item_code && frm.doc.item_code !== t.item_code) frm.set_value("item_code", t.item_code).then(() => load_tests(frm));
+			else load_tests(frm);
+		});
+	};
 	frappe.ui.form.on("Inward Quality Check", {
 		setup(frm) {
+			frm.set_query("tested_by", () => ({ filters: { status: "Active" } }));
+			frm.set_query("weighbridge_ticket", () => ({ query: "rjc_agros.flow.quality_ticket_query", filters: { quality_check: frm.is_new() ? "" : frm.doc.name } }));
 			frm.set_query("gate_entry", () => ({ filters: { entry_type: "Inward", status: ["!=", "Cancelled"], quality_check: ["is", "not set"] } }));
 		},
 		onload(frm) {
+			if (frm.is_new() && frm.doc.weighbridge_ticket && !frm.doc.gate_entry) fill_from_ticket(frm);
+			if (frm.is_new() && !frm.doc.tested_by) {
+				// the lab person who is logged in, when their Employee record has this login
+				frappe.db.get_value("Employee", { user_id: frappe.session.user, status: "Active" }, "name").then((r) => {
+					if (r.message && r.message.name && !frm.doc.tested_by) frm.set_value("tested_by", r.message.name);
+				});
+			}
 			if (frm.is_new() && frm.doc.gate_entry && !(frm.doc.readings || []).length) {
 				frappe.db.get_value("Gate Entry", frm.doc.gate_entry, ["item_code", "weighbridge_ticket"]).then((r) => {
 					const g = r.message || {};
@@ -176,6 +202,9 @@
 				else load_tests(frm);
 			});
 		},
+		weighbridge_ticket(frm) {
+			fill_from_ticket(frm);
+		},
 		item_code(frm) {
 			if (!(frm.doc.readings || []).some((r) => r.parameter)) load_tests(frm);
 		},
@@ -183,9 +212,13 @@
 			if (frm.doc.template) load_tests(frm, frm.doc.template);
 		},
 		refresh(frm) {
-			if (frm.is_new() || !frm.doc.gate_entry) return;
-			show_trail(frm, frm.doc.gate_entry);
+			if (frm.is_new()) return;
 			const open = (label, dt, n) => n && frm.add_custom_button(__(label), () => frappe.set_route("Form", dt, n), __("Open"));
+			if (!frm.doc.gate_entry) {
+				open("Weighbridge Ticket", "Weighbridge Ticket", frm.doc.weighbridge_ticket);
+				return;
+			}
+			show_trail(frm, frm.doc.gate_entry);
 			open("Gate Entry", "Gate Entry", frm.doc.gate_entry);
 			open("Weighbridge Ticket", "Weighbridge Ticket", frm.doc.weighbridge_ticket);
 			frappe.db.get_value("Gate Entry", frm.doc.gate_entry, ["purchase_order", "purchase_receipt", "purchase_invoice"]).then((r) => {

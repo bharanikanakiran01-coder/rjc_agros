@@ -10,9 +10,11 @@ class InwardQualityCheck(Document):
 
 	def on_update(self):
 		flow.refresh_gate_entry(self.gate_entry)
+		flow.quality_ticket_stamp(self)
 
 	def on_trash(self):
 		flow.quality_on_trash(self)
 
 	def after_delete(self):
 		flow.refresh_gate_entry(self.gate_entry)
+		flow.quality_ticket_stamp(self, clear=True)

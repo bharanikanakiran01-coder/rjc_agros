@@ -77,8 +77,8 @@ def inward_quality_register(f):
 	rows = frappe.db.sql(
 		"""select q.name, q.sample_time, q.gate_entry, q.vehicle_no, q.party_name, q.item_name, q.weighbridge_ticket, g.net_weight_mt,
 			q.result, q.deduction_pct, g.accepted_qty_mt, r.parameter, r.acceptance, r.min_value, r.max_value, r.numeric, r.reading, r.observation,
-			r.status as reading_status, q.tested_by, q.remarks, g.purchase_receipt, g.purchase_invoice
-		from `tabInward Quality Check` q join `tabGate Entry` g on g.name = q.gate_entry
+			r.status as reading_status, coalesce(nullif(q.tested_by_name, ''), q.tested_by) as tested_by, q.remarks, g.purchase_receipt, g.purchase_invoice
+		from `tabInward Quality Check` q left join `tabGate Entry` g on g.name = q.gate_entry
 		left join `tabInward Quality Reading` r on r.parent = q.name and r.parenttype = 'Inward Quality Check'
 		where date(q.sample_time) between %(d1)s and %(d2)s {0} order by q.sample_time desc, q.name, r.idx""".format(cond), vals, as_dict=True)
 	checks = {}
@@ -137,7 +137,8 @@ def weighbridge_ticket_tracking(f):
 		"""select t.name, t.ticket_date, t.status as ticket_status, t.direction, t.vehicle_no, t.supplier_name, t.material_name,
 			t.first_weight_at, t.second_weight_at, t.shift_name, t.operator,
 			t.gross_weight, t.tare_weight, t.net_weight, round(t.net_weight / 1000, 3) as net_mt, t.needs_review,
-			g.name as gate_entry, g.status as gate_status, g.party_name, g.quality_check, g.quality_result, g.accepted_qty_mt,
+			g.name as gate_entry, g.status as gate_status, g.party_name, coalesce(nullif(g.quality_check, ''), t.rjc_quality_check) as quality_check,
+			coalesce(nullif(g.quality_result, ''), t.rjc_quality_result) as quality_result, g.accepted_qty_mt,
 			g.purchase_order, g.purchase_receipt, g.purchase_invoice, g.delivery_note, g.sales_invoice
 		from `tabWeighbridge Ticket` t left join `tabGate Entry` g on g.weighbridge_ticket = t.name
 		where date(t.ticket_date) between %(d1)s and %(d2)s and t.status != 'Cancelled' {0} order by t.ticket_date desc""".format(having),

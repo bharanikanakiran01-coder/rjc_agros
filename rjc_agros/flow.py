@@ -344,42 +344,42 @@ def load_template(item_code=None, template=None, gate_entry=None, ticket=None):
 
 
 def quality_ticket(doc):
-	"""A quality check can be made straight from a weighbridge ticket, before (or without) a gate entry.
-	The ticket's gate entry is taken when it has one; otherwise vehicle, party and item come from the ticket."""
-	if not doc.gate_entry and not doc.weighbridge_ticket:
-		frappe.throw(_("Choose the Weighbridge Ticket or the Gate Entry of the vehicle"))
-	if doc.gate_entry or not has_tickets():
+	"""A quality check is made from the weighbridge ticket. The ticket decides the gate entry: the gate entry that
+	holds this ticket, or none. Without a gate entry, vehicle, party and item come from the ticket.
+	A check opened from a gate entry that has no ticket yet keeps that gate entry."""
+	if not doc.weighbridge_ticket or not has_tickets():
+		if not doc.gate_entry and doc.is_new():
+			frappe.throw(_("Choose the Weighbridge Ticket of the vehicle"))
 		return
-	t = frappe.db.get_value(TICKET, doc.weighbridge_ticket, ["name", "status", "direction", "vehicle_no", "supplier_name", "item_code", "party_type", "party"],
+	t = frappe.db.get_value(TICKET, doc.weighbridge_ticket, ["name", "status", "direction", "vehicle_no", "supplier_name", "party_type", "party"],
 		as_dict=True)
 	if not t:
 		frappe.throw(_("Weighbridge Ticket {0} not found").format(doc.weighbridge_ticket))
 	ge = frappe.db.get_value("Gate Entry", {"weighbridge_ticket": t.name, "status": ["!=", "Cancelled"]})
+	doc.gate_entry = ge
 	if ge:
-		doc.gate_entry = ge
+		# set here, after the framework has fetched linked values, so the gate entry's values are filled by hand
 		g = frappe.db.get_value("Gate Entry", ge, ["vehicle_no", "supplier", "party_name", "item_code"], as_dict=True)
 		doc.vehicle_no, doc.supplier, doc.party_name = g.vehicle_no, g.supplier, g.party_name
 		if not doc.item_code:
-			doc.item_code = g.item_code
-		if doc.item_code and not doc.item_name:
-			doc.item_name = frappe.db.get_value("Item", doc.item_code, "item_name")
-		return
-	if t.status == "Cancelled":
-		frappe.throw(_("Weighbridge Ticket {0} is cancelled").format(t.name))
-	if t.direction == "Outward":
-		frappe.throw(_("Weighbridge Ticket {0} is an outward vehicle; this quality check is for incoming material").format(t.name))
-	other = frappe.db.get_value("Inward Quality Check", {"weighbridge_ticket": t.name, "name": ["!=", doc.name or ""]})
-	if other:
-		frappe.throw(_("Weighbridge Ticket {0} already has quality check {1}").format(t.name, other))
-	doc.vehicle_no = clean_vehicle_no(t.vehicle_no)
-	doc.party_name = t.supplier_name
-	if t.party_type == "Supplier" and t.party:
-		doc.supplier = t.party
-	elif not doc.supplier and t.supplier_name:
-		doc.supplier = match_party("Supplier", t.supplier_name)
-	if not doc.item_code:
-		doc.item_code = ticket_item(t.name)
-	if doc.item_code and not doc.item_name:
+			doc.item_code = g.item_code or ticket_item(t.name)
+	else:
+		if t.status == "Cancelled":
+			frappe.throw(_("Weighbridge Ticket {0} is cancelled").format(t.name))
+		if t.direction == "Outward":
+			frappe.throw(_("Weighbridge Ticket {0} is an outward vehicle; this quality check is for incoming material").format(t.name))
+		other = frappe.db.get_value("Inward Quality Check", {"weighbridge_ticket": t.name, "name": ["!=", doc.name or ""]})
+		if other:
+			frappe.throw(_("Weighbridge Ticket {0} already has quality check {1}").format(t.name, other))
+		doc.vehicle_no = clean_vehicle_no(t.vehicle_no)
+		doc.party_name = t.supplier_name
+		if t.party_type == "Supplier" and t.party:
+			doc.supplier = t.party
+		else:
+			doc.supplier = match_party("Supplier", t.supplier_name) if t.supplier_name else None
+		if not doc.item_code:
+			doc.item_code = ticket_item(t.name)
+	if doc.item_code:
 		doc.item_name = frappe.db.get_value("Item", doc.item_code, "item_name")
 
 
@@ -403,6 +403,32 @@ def quality_ticket_stamp(doc, clear=False):
 	if not clear and doc.item_code and meta.has_field("item_code") and not frappe.db.get_value(TICKET, doc.weighbridge_ticket, "item_code"):
 		vals["item_code"] = doc.item_code
 	frappe.db.set_value(TICKET, doc.weighbridge_ticket, vals, update_modified=False)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def employee_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Active employees for Tested By. The lab staff need no access to the HR records for this."""
+	frappe.has_permission("Inward Quality Check", "read", throw=True)
+	return frappe.db.sql(
+		"""select name, employee_name, ifnull(designation, '') from `tabEmployee`
+		where status = 'Active' and (name like %(txt)s or employee_name like %(txt)s)
+		order by employee_name limit %(start)s, %(page_len)s""",
+		{"txt": "%" + (txt or "") + "%", "start": cint(start), "page_len": cint(page_len) or 20})
+
+
+@frappe.whitelist()
+def quality_defaults():
+	"""The employee record of the person who is logged in, for Tested By."""
+	frappe.has_permission("Inward Quality Check", "read", throw=True)
+	emp = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, ["name", "employee_name"], as_dict=True)
+	return {"tested_by": emp.name if emp else None, "tested_by_name": emp.employee_name if emp else None}
+
+
+@frappe.whitelist()
+def employee_name(employee):
+	frappe.has_permission("Inward Quality Check", "read", throw=True)
+	return frappe.db.get_value("Employee", employee, "employee_name")
 
 
 @frappe.whitelist()

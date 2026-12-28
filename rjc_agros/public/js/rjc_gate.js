@@ -150,6 +150,9 @@
 					frappe.show_alert({ message: __("No test list found for this material. Pick a Template, or add the tests by hand."), indicator: "orange" });
 				return;
 			}
+			const have = frm.doc.readings || [];
+			const same = d.template === frm.doc.template && have.length === (d.rows || []).length && have.every((x, i) => x.parameter === d.rows[i].parameter);
+			if (same) return;
 			frm.doc.template = d.template;
 			frm.refresh_field("template");
 			frm.clear_table("readings");
@@ -160,18 +163,31 @@
 	// a quality check can start from the weighbridge ticket alone: the ticket gives the gate entry when it has one,
 	// otherwise the vehicle, party and item
 	const fill_from_ticket = (frm) => {
-		if (!frm.doc.weighbridge_ticket || frm.doc.gate_entry) return;
-		frappe.call({ method: "rjc_agros.flow.quality_ticket_details", args: { ticket: frm.doc.weighbridge_ticket } }).then((r) => {
+		const ticket = frm.doc.weighbridge_ticket;
+		if (!ticket) {
+			// the ticket was taken off: what came from it goes too (a check opened from a gate entry keeps its values)
+			if (!frm.doc.gate_entry) frm.set_value({ vehicle_no: null, party_name: null, supplier: null });
+			return;
+		}
+		frappe.call({ method: "rjc_agros.flow.quality_ticket_details", args: { ticket } }).then(async (r) => {
+			if (frm.doc.weighbridge_ticket !== ticket) return; // another ticket was chosen meanwhile
 			const t = r.message || {};
-			if (t.gate_entry) return frm.set_value("gate_entry", t.gate_entry);
-			frm.set_value({ vehicle_no: t.vehicle_no, party_name: t.party_name, supplier: t.supplier });
-			if (t.item_code && frm.doc.item_code !== t.item_code) frm.set_value("item_code", t.item_code).then(() => load_tests(frm));
-			else load_tests(frm);
+			if (t.gate_entry) {
+				if (frm.doc.gate_entry !== t.gate_entry) await frm.set_value("gate_entry", t.gate_entry);
+				// a gate entry without an item: the item still comes from the ticket's material
+				if (!frm.doc.item_code && t.item_code) await frm.set_value("item_code", t.item_code);
+				return;
+			}
+			// the ticket has no gate entry: a gate entry left from an earlier choice must not stay behind, hidden
+			if (frm.doc.gate_entry) await frm.set_value("gate_entry", null);
+			await frm.set_value({ vehicle_no: t.vehicle_no, party_name: t.party_name, supplier: t.supplier });
+			if ((frm.doc.item_code || null) !== (t.item_code || null)) await frm.set_value("item_code", t.item_code || null);
+			load_tests(frm);
 		});
 	};
 	frappe.ui.form.on("Inward Quality Check", {
 		setup(frm) {
-			frm.set_query("tested_by", () => ({ filters: { status: "Active" } }));
+			frm.set_query("tested_by", () => ({ query: "rjc_agros.flow.employee_query" }));
 			frm.set_query("weighbridge_ticket", () => ({ query: "rjc_agros.flow.quality_ticket_query", filters: { quality_check: frm.is_new() ? "" : frm.doc.name } }));
 			frm.set_query("gate_entry", () => ({ filters: { entry_type: "Inward", status: ["!=", "Cancelled"], quality_check: ["is", "not set"] } }));
 		},
@@ -179,8 +195,9 @@
 			if (frm.is_new() && frm.doc.weighbridge_ticket && !frm.doc.gate_entry) fill_from_ticket(frm);
 			if (frm.is_new() && !frm.doc.tested_by) {
 				// the lab person who is logged in, when their Employee record has this login
-				frappe.db.get_value("Employee", { user_id: frappe.session.user, status: "Active" }, "name").then((r) => {
-					if (r.message && r.message.name && !frm.doc.tested_by) frm.set_value("tested_by", r.message.name);
+				frappe.call({ method: "rjc_agros.flow.quality_defaults" }).then((r) => {
+					const d = r.message || {};
+					if (d.tested_by && !frm.doc.tested_by) frm.set_value({ tested_by: d.tested_by, tested_by_name: d.tested_by_name });
 				});
 			}
 			if (frm.is_new() && frm.doc.gate_entry && !(frm.doc.readings || []).length) {
@@ -204,6 +221,11 @@
 		},
 		weighbridge_ticket(frm) {
 			fill_from_ticket(frm);
+		},
+		tested_by(frm) {
+			// the name is shown also to lab staff who cannot open the HR record
+			if (!frm.doc.tested_by) return frm.set_value("tested_by_name", null);
+			frappe.call({ method: "rjc_agros.flow.employee_name", args: { employee: frm.doc.tested_by } }).then((r) => frm.set_value("tested_by_name", r.message || null));
 		},
 		item_code(frm) {
 			if (!(frm.doc.readings || []).some((r) => r.parameter)) load_tests(frm);

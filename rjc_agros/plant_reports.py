@@ -74,13 +74,21 @@ def inward_quality_register(f):
 		if f.get(k):
 			cond += " and q.%s = %%(%s)s" % (k, k)
 			vals[k] = f[k]
+	# a check made straight from a ticket has no gate entry: its weights then come from the ticket
+	if frappe.db.exists("DocType", "Weighbridge Ticket"):
+		tjoin = " left join `tabWeighbridge Ticket` t on t.name = q.weighbridge_ticket"
+		net = "coalesce(g.net_weight_mt, if(t.status = 'Completed', round(t.net_weight / 1000, 3), null))"
+		acc = ("coalesce(g.accepted_qty_mt, if(q.result = 'Rejected', 0, if(t.status = 'Completed', "
+			"round(t.net_weight / 1000 * (1 - ifnull(q.deduction_pct, 0) / 100), 3), null)))")
+	else:
+		tjoin, net, acc = "", "g.net_weight_mt", "g.accepted_qty_mt"
 	rows = frappe.db.sql(
-		"""select q.name, q.sample_time, q.gate_entry, q.vehicle_no, q.party_name, q.item_name, q.weighbridge_ticket, g.net_weight_mt,
-			q.result, q.deduction_pct, g.accepted_qty_mt, r.parameter, r.acceptance, r.min_value, r.max_value, r.numeric, r.reading, r.observation,
+		"""select q.name, q.sample_time, q.gate_entry, q.vehicle_no, q.party_name, q.item_name, q.weighbridge_ticket, {net} as net_weight_mt,
+			q.result, q.deduction_pct, {acc} as accepted_qty_mt, r.parameter, r.acceptance, r.min_value, r.max_value, r.numeric, r.reading, r.observation,
 			r.status as reading_status, coalesce(nullif(q.tested_by_name, ''), q.tested_by) as tested_by, q.remarks, g.purchase_receipt, g.purchase_invoice
-		from `tabInward Quality Check` q left join `tabGate Entry` g on g.name = q.gate_entry
+		from `tabInward Quality Check` q left join `tabGate Entry` g on g.name = q.gate_entry{tjoin}
 		left join `tabInward Quality Reading` r on r.parent = q.name and r.parenttype = 'Inward Quality Check'
-		where date(q.sample_time) between %(d1)s and %(d2)s {0} order by q.sample_time desc, q.name, r.idx""".format(cond), vals, as_dict=True)
+		where date(q.sample_time) between %(d1)s and %(d2)s {0} order by q.sample_time desc, q.name, r.idx""".format(cond, net=net, acc=acc, tjoin=tjoin), vals, as_dict=True)
 	checks = {}
 	last = None
 	for r in rows:
